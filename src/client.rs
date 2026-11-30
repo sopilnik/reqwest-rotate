@@ -258,6 +258,10 @@ impl RotatingClient {
 
             let proxy_idx = inner.proxies.pick_index_avoiding(&limited);
             let client = match proxy_idx {
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "baseline: the index comes from the proxy list, and the client built one proxy client per entry of that list in order"
+                )]
                 Some(idx) => &inner.proxy_clients[idx],
                 None => &inner.direct_client,
             };
@@ -607,6 +611,10 @@ fn error_delay(facts: &AttemptFacts, spare: Option<Spare>) -> Duration {
 /// The proxy that answered with its own failure status, if any.
 fn blamed_by_status(facts: &AttemptFacts, status: StatusCode) -> Option<usize> {
     facts.proxy_idx.filter(|&idx| {
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "baseline: idx is the proxy this attempt picked from this list"
+        )]
         is_proxy_failure_status(status, facts.scheme, &facts.inner.proxies.as_slice()[idx])
     })
 }
@@ -790,6 +798,10 @@ async fn pause(delay: Duration, response: Option<Response>) {
 /// Drains `response` and sleeps out whatever is left of `delay`.
 async fn drain_within(response: Response, delay: Duration) {
     // `delay` is at most `MAX_DURATION`, so this cannot overflow.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "baseline: delay is capped at MAX_DURATION, so adding it to the current instant stays far inside the range of Instant"
+    )]
     let wake = tokio::time::Instant::now() + delay;
 
     drain(response, delay.max(DRAIN_TIME_FLOOR)).await;

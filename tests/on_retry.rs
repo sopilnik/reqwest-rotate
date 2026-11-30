@@ -10,6 +10,10 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "baseline: events[0] and events[1] are read after the length is asserted to be 2"
+)]
 async fn on_retry_reports_each_retried_status() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -75,6 +79,10 @@ async fn on_retry_is_silent_without_a_retry() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "baseline: events[0] is read twice after the length is asserted to be 1"
+)]
 async fn on_retry_reports_the_delay_it_waits() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -113,6 +121,10 @@ async fn on_retry_reports_the_delay_it_waits() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "baseline: the two assertions read events[0] after the length is asserted to be 1"
+)]
 async fn on_retry_redacts_the_proxy() {
     let (auth_proxy, auth_seen) = raw_server(
         0,
@@ -145,6 +157,10 @@ async fn on_retry_redacts_the_proxy() {
         events[0].reason,
         RetryReason::ProxyStatus(StatusCode::PROXY_AUTHENTICATION_REQUIRED)
     );
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "baseline: the length is asserted to be 1 above"
+    )]
     let proxy = events[0].proxy.as_deref().expect("proxy is set");
     assert!(proxy.contains("***@"), "{proxy}");
     assert!(!proxy.contains("secret"), "{proxy}");
@@ -152,6 +168,10 @@ async fn on_retry_redacts_the_proxy() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "baseline: the last three assertions read events[0] after the length is asserted to be 1"
+)]
 async fn on_retry_names_the_transport_failure() {
     let (url, connections) = raw_server(1, OK_RESPONSE).await;
 
@@ -161,6 +181,10 @@ async fn on_retry_names_the_transport_failure() {
     assert_eq!(response.status(), 200);
     assert_eq!(connections.load(Ordering::SeqCst), 2);
 
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "baseline: events[0] is read three times after the length is asserted to be 1"
+    )]
     {
         let events = events.lock().unwrap();
         assert_eq!(events.len(), 1);

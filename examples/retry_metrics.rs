@@ -32,6 +32,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let counts = Arc::new(Mutex::new(BTreeMap::<&'static str, usize>::new()));
     let counted = Arc::clone(&counts);
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "baseline: the hook adds one to a count per retry, and one request makes at most RETRIES of them"
+    )]
     let client = RotatingClient::builder()
         .retries(RETRIES)
         .on_retry(move |event| {

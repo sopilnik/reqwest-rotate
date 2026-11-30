@@ -273,6 +273,10 @@ async fn goaway_then_ok_server(reason: Reason) -> (String, Arc<AtomicUsize>) {
                 break;
             };
 
+            #[expect(
+                clippy::arithmetic_side_effects,
+                reason = "baseline: the count is the number of connections one test opens, far below usize::MAX"
+            )]
             let connection_number = counter.fetch_add(1, Ordering::SeqCst) + 1;
 
             if connection_number == 1 {

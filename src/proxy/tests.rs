@@ -49,6 +49,10 @@ fn pick_index_cursor_wraps_when_every_proxy_is_cooling_down() {
     // "c" is due back first. Picking it must wrap the cursor to 0.
     let list = list(&["http://a", "http://b", "http://c"]);
     let now = Instant::now();
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "baseline: the three writes use indexes 0 to 2, and bad_until holds one entry for each of the three proxies built above"
+    )]
     {
         let mut state = list.lock();
         state.bad_until[0] = Some(now + Duration::from_secs(60));
@@ -73,6 +77,10 @@ fn pick_index_ties_prefer_rotation_order() {
     let list = list(&["http://a", "http://b"]);
     // Exact tie: rotation order decides.
     let until = Instant::now().checked_add(Duration::from_secs(60)).unwrap();
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "baseline: the two writes use indexes 0 and 1, and bad_until holds one entry for each of the two proxies built above"
+    )]
     {
         let mut state = list.lock();
         state.bad_until[0] = Some(until);
@@ -235,6 +243,10 @@ fn duplicates_are_dropped_keeping_first_position() {
 }
 
 #[test]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "baseline: the two assertions read indexes 0 and 999, and the length is asserted to be 1000 before them"
+)]
 fn dedup_holds_at_scale() {
     // 2000 inputs, every second one a repeat: 1000 left, first-seen order.
     let proxies: Vec<String> = (0..2000)

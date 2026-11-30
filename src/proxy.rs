@@ -151,6 +151,10 @@ impl ProxyList {
     /// [`iter_redacted`](Self::iter_redacted), for logs and for the proxy
     /// field of an `on_retry` event.
     pub(crate) fn redacted(&self, idx: usize) -> String {
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "baseline: callers pass an index this list picked, so it is below its length"
+        )]
         redact_stored(&self.proxies[idx])
     }
 
@@ -169,12 +173,20 @@ impl ProxyList {
     /// The URL keeps any `user:password@`, since it is what the client
     /// connects with; strip it before you log or print it.
     pub fn pick(&self) -> Option<&str> {
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "baseline: pick_index returns an index below the length of the list it picked from"
+        )]
         self.pick_index().map(|idx| self.proxies[idx].as_str())
     }
 
     /// Same as [`pick`](Self::pick) but returns the index into
     /// [`as_slice`](Self::as_slice), so the client can map it straight to a
     /// pre-built `reqwest::Client` without hashing or cloning the URL.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "baseline: in the cursor update after the fallback, idx is below len, so idx + 1 cannot overflow, and len is not zero when a proxy was picked"
+    )]
     pub(crate) fn pick_index(&self) -> Option<usize> {
         let len = self.proxies.len();
         if len == 0 {
@@ -189,13 +201,29 @@ impl ProxyList {
         // on ties, for the fallback below.
         let mut soonest: Option<(usize, Instant)> = None;
         for offset in 0..len {
+            #[expect(
+                clippy::arithmetic_side_effects,
+                reason = "baseline: start and offset are both below len, so the sum cannot overflow, and len is not zero after the guard above"
+            )]
             let idx = (start + offset) % len;
+            #[expect(
+                clippy::indexing_slicing,
+                reason = "baseline: idx is reduced modulo len, and bad_until holds one entry per proxy"
+            )]
             match state.bad_until[idx] {
                 Some(until) if now < until => {
                     if soonest.is_none_or(|(_, best)| until < best) {
                         soonest = Some((idx, until));
                     }
                 }
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "baseline: idx is reduced modulo len, and bad_until holds one entry per proxy"
+                )]
+                #[expect(
+                    clippy::arithmetic_side_effects,
+                    reason = "baseline: idx is below len, so idx + 1 cannot overflow, and len is not zero inside this loop"
+                )]
                 _ => {
                     state.bad_until[idx] = None;
                     state.next_index = (idx + 1) % len;
@@ -235,10 +263,22 @@ impl ProxyList {
             let now = Instant::now();
             let start = state.next_index;
             for offset in 0..len {
+                #[expect(
+                    clippy::arithmetic_side_effects,
+                    reason = "baseline: start and offset are both below len, so the sum cannot overflow, and the loop does not run when len is zero"
+                )]
                 let idx = (start + offset) % len;
                 if avoid.contains(&idx) {
                     continue;
                 }
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "baseline: both reads and the write of bad_until[idx] here use idx reduced modulo len, and bad_until holds one entry per proxy"
+                )]
+                #[expect(
+                    clippy::arithmetic_side_effects,
+                    reason = "baseline: idx is below len, so idx + 1 cannot overflow, and len is not zero inside this loop"
+                )]
                 if state.bad_until[idx].is_none_or(|until| now >= until) {
                     state.bad_until[idx] = None;
                     state.next_index = (idx + 1) % len;
@@ -299,6 +339,10 @@ impl ProxyList {
         }
     }
 
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "baseline: callers pass an index of this list, and bad_until holds one entry per proxy"
+    )]
     pub(crate) fn mark_bad_index(&self, idx: usize, cooldown: Duration) {
         let now = Instant::now();
         let until = now
@@ -311,6 +355,10 @@ impl ProxyList {
 
     /// Takes a proxy out of cooldown: it just answered, so whatever put it
     /// there is stale. Recovery follows evidence rather than the clock.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "baseline: callers pass an index of this list, and bad_until holds one entry per proxy"
+    )]
     pub(crate) fn mark_good_index(&self, idx: usize) {
         self.lock().bad_until[idx] = None;
     }
@@ -323,6 +371,10 @@ impl ProxyList {
             return false;
         };
         let state = self.lock();
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "baseline: position returns an index of this list, and bad_until holds one entry per proxy"
+        )]
         state.bad_until[idx].is_some_and(|until| Instant::now() < until)
     }
 
@@ -417,6 +469,14 @@ fn redact_unparsable(raw: &str) -> String {
     // them. `host:port@user:pass`, as some vendors write it, puts a password
     // there, so anything after its first `:` that is not a port number is
     // hidden. A path, query or fragment is never shown, as for a parsed entry.
+    #[expect(
+        clippy::string_slice,
+        reason = "baseline: at is the byte offset of an ASCII @, so at + 1 is a char boundary within the text"
+    )]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "baseline: at is below the length of the text, so at + 1 cannot overflow"
+    )]
     let tail = &raw[at + 1..];
     let tail = match tail.split_once(':') {
         Some((host, port)) if !port.bytes().all(|b| b.is_ascii_digit()) => {
@@ -427,6 +487,10 @@ fn redact_unparsable(raw: &str) -> String {
     let tail = without_path(&tail);
     // A scheme is only what comes before the first `://` when it is a valid
     // one; anything else there, an `@` or a `:` included, is credentials.
+    #[expect(
+        clippy::string_slice,
+        reason = "baseline: at is the byte offset of an ASCII @, so it is a char boundary"
+    )]
     let prefix = split_scheme(&raw[..at])
         .0
         .map_or_else(String::new, |scheme| format!("{scheme}://"));
@@ -436,6 +500,10 @@ fn redact_unparsable(raw: &str) -> String {
 /// The text up to the first `/`, `?`, `#` or `\`: the host and port of an
 /// entry without its path, query and fragment.
 fn without_path(text: &str) -> &str {
+    #[expect(
+        clippy::string_slice,
+        reason = "baseline: end is the byte offset of an ASCII delimiter, so it is a char boundary"
+    )]
     text.find(['/', '?', '#', '\\'])
         .map_or(text, |end| &text[..end])
 }
@@ -497,6 +565,10 @@ fn has_at_after_authority(entry: &str, scheme: &str) -> bool {
     };
     let end = rest.find(delimiters);
 
+    #[expect(
+        clippy::string_slice,
+        reason = "baseline: end is the byte offset of an ASCII delimiter found in rest, so it is a char boundary"
+    )]
     end.is_some_and(|end| rest[end..].contains('@'))
 }
 

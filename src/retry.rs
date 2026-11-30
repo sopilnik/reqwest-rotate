@@ -357,6 +357,10 @@ mod tests {
 
         let mut ones = [0usize; MANTISSA_BITS];
         let mut buckets = [0usize; BUCKETS];
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "baseline: the one index in this loop is the bucket of a sample in [0, 1), so it is below BUCKETS"
+        )]
         for _ in 0..SAMPLES {
             let sample = jitter_fraction();
             let bits = (sample * (1u64 << MANTISSA_BITS) as f64) as u64;
