@@ -13,7 +13,8 @@ declarations, links in doc comments and the test modules are not edges. -->
 
 ```text
 lib             ──► client, client::request, error, proxy, retry
-client          ──► client::request, error, proxy, rate_limit, retry, lib
+client          ──► client::attempt, client::request, error, proxy, rate_limit, retry, lib
+client::attempt ──► client, error, retry, lib
 client::request ──► client, error
 proxy           ──► error, lib
 rate_limit      ──► lib
@@ -21,10 +22,11 @@ error, retry: no edges out
 ```
 
 The edges out of `lib` are its `pub use` lines. The edges into `lib` are `MAX_DURATION` (used by `client`, `proxy` and
-`rate_limit`) and the `trace_log!` macro (used by `client`). `lib.rs` declares all five modules and re-exports the
-public items (`RotatingClient`, `RotatingClientBuilder`, `RequestBuilder`, `ProxyList`, `Error`, `RetryEvent`,
-`RetryReason`). It holds no logic beyond the `MAX_DURATION` constant and the `trace_log!` macro. `rate_limit` is private
-to the crate and has no `pub use`; `retry` is private except for the two event types it defines.
+`rate_limit`) and the `trace_log!` macro (used by `client` and `client::attempt`). `lib.rs` declares all five modules
+and re-exports the public items (`RotatingClient`, `RotatingClientBuilder`, `RequestBuilder`, `ProxyList`, `Error`,
+`RetryEvent`, `RetryReason`). It holds no logic beyond the `MAX_DURATION` constant and the `trace_log!` macro.
+`rate_limit` is private to the crate and has no `pub use`; `retry` is private except for the two event types it
+defines.
 
 ## Where a new piece goes
 
@@ -32,7 +34,7 @@ to the crate and has no `pub use`; `retry` is private except for the two event t
   `MAX_DURATION` if it feeds `Instant` arithmetic (see the invariants below), with a test in `tests/` for the
   behaviour and a line in `CHANGELOG.md`.
 - A new rule for what is retried: a pure function in `src/retry.rs` that takes a status, a method or an error and
-  answers yes or no; `client.rs` only calls it.
+  answers yes or no; `client.rs` and its submodules only call it.
 - A new proxy scheme or a new check of the proxy list: `src/proxy.rs`, inside `canonical_proxy_url` or `check_scheme`.
 - A new public error case: a variant of `Error` in `src/error.rs`. The enum is `#[non_exhaustive]`.
 - A new reqwest feature the crate passes through: a feature in `Cargo.toml` that enables the same feature of `reqwest`,
