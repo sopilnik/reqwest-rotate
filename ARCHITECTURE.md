@@ -7,15 +7,16 @@ when the code changes. Decisions that explain a rule are in `docs/decisions/`, t
 
 ## Module graph
 
-<!-- Maintained by hand; no tool generates it. An edge is a `use crate::...`, a `crate::` path or one of the
-`pub use` lines of `lib.rs`, in non-test code, that reaches another module of `src/`. The `mod` declarations, links in
-doc comments and the test modules are not edges. -->
+<!-- Maintained by hand; no tool generates it. An edge is a `use crate::...`, a `crate::`, `super::` or `self::`
+path or one of the `pub use` lines of `lib.rs`, in non-test code, that reaches another module of `src/`. The `mod`
+declarations, links in doc comments and the test modules are not edges. -->
 
 ```text
-lib        ──► client, error, proxy, retry
-client     ──► error, proxy, rate_limit, retry, lib
-proxy      ──► error, lib
-rate_limit ──► lib
+lib             ──► client, client::request, error, proxy, retry
+client          ──► client::request, error, proxy, rate_limit, retry, lib
+client::request ──► client, error
+proxy           ──► error, lib
+rate_limit      ──► lib
 error, retry: no edges out
 ```
 
