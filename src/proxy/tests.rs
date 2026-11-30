@@ -1,3 +1,5 @@
+//! Unit tests of the proxy list: rotation, cooldown, parsing and redaction.
+
 use super::*;
 
 fn list(proxies: &[&str]) -> ProxyList {

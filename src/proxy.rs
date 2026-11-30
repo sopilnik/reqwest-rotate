@@ -273,7 +273,7 @@ impl ProxyList {
                 }
                 #[expect(
                     clippy::indexing_slicing,
-                    reason = "baseline: both reads and the write of bad_until[idx] here use idx reduced modulo len, and bad_until holds one entry per proxy"
+                    reason = "baseline: the read and the write of bad_until[idx] here use idx reduced modulo len, and bad_until holds one entry per proxy"
                 )]
                 #[expect(
                     clippy::arithmetic_side_effects,

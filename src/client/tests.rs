@@ -1,3 +1,5 @@
+//! Unit tests of the client and its builder: clamping, redacted output and the retry helpers.
+
 use super::attempt::remember_limited;
 use super::*;
 

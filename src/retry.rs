@@ -305,8 +305,9 @@ pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use reqwest::header::{HeaderValue, RETRY_AFTER};
+
+    use super::*;
 
     #[test]
     fn backoff_never_exceeds_max() {
