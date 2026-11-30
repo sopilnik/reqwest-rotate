@@ -4,13 +4,13 @@ use std::time::Duration;
 
 use reqwest::{Request, Response, StatusCode};
 
-use super::{Inner, Spare, notify_retry, route, spare_proxy, status_delay, switch_delay};
+use super::Inner;
 use crate::error::Error;
 #[cfg(feature = "tracing")]
 use crate::retry::error_kind;
 use crate::retry::{
-    RetryReason, backoff_delay, is_proxy_failure_status, is_retryable_status, is_transport_error,
-    retry_reason, should_retry_error,
+    RetryEvent, RetryReason, backoff_delay, is_proxy_failure_status, is_retryable_status,
+    is_transport_error, response_delay, retry_after, retry_reason, should_retry_error,
 };
 use crate::trace_log;
 
@@ -25,13 +25,6 @@ pub(super) struct AttemptFacts<'a> {
     pub(super) is_last_attempt: bool,
 }
 
-/// What came back from the attempt.
-pub(super) struct Answer<'a> {
-    pub(super) status: StatusCode,
-    pub(super) blamed_proxy: Option<usize>,
-    pub(super) headers: &'a reqwest::header::HeaderMap,
-}
-
 /// What the retry loop does once an attempt is over.
 pub(super) enum Step {
     /// The call is over: this is its result.
@@ -44,9 +37,33 @@ pub(super) enum Step {
     },
 }
 
+/// What came back from the attempt.
+struct Answer<'a> {
+    status: StatusCode,
+    blamed_proxy: Option<usize>,
+    headers: &'a reqwest::header::HeaderMap,
+}
+
+/// Where the next attempt goes after a retryable answer.
+enum Route {
+    /// A proxy is blamed for the answer.
+    Blamed(Spare),
+    /// A `429` moves this call away from the proxy `idx`.
+    Leave { idx: usize, spare: Spare },
+    /// The answer does not move the call to another proxy.
+    Stay,
+}
+
+/// Whether another proxy can take the next attempt at once.
+#[derive(Clone, Copy)]
+enum Spare {
+    Ready,
+    Missing,
+}
+
 impl AttemptFacts<'_> {
     /// The usual backoff before the next attempt.
-    pub(super) fn backoff(&self) -> Duration {
+    fn backoff(&self) -> Duration {
         backoff_delay(self.number, self.inner.backoff_base, self.inner.backoff_max)
     }
 }
@@ -57,6 +74,16 @@ impl Answer<'_> {
             RetryReason::ProxyStatus(self.status)
         } else {
             RetryReason::Status(self.status)
+        }
+    }
+}
+
+impl From<bool> for Spare {
+    fn from(is_healthy: bool) -> Self {
+        if is_healthy {
+            Self::Ready
+        } else {
+            Self::Missing
         }
     }
 }
@@ -157,21 +184,21 @@ pub(super) fn on_error(facts: AttemptFacts, err: reqwest::Error, limited: &[usiz
     }
 }
 
-/// The proxy a `429` should move this call away from, when switching
-/// proxies on `429` is on. None when a proxy is blamed for the answer.
-pub(super) fn proxy_to_leave(facts: &AttemptFacts, answer: &Answer) -> Option<usize> {
-    facts.proxy_idx.filter(|_| {
-        answer.blamed_proxy.is_none()
-            && facts.inner.switch_proxy_on_429
-            && answer.status == StatusCode::TOO_MANY_REQUESTS
-    })
-}
-
 /// Adds the proxy being left to `limited`, unless it is already there.
 pub(super) fn remember_limited(limited: &mut Vec<usize>, leaving: Option<usize>) {
     if let Some(idx) = leaving.filter(|idx| !limited.contains(idx)) {
         limited.push(idx);
     }
+}
+
+/// The proxy a `429` should move this call away from, when switching
+/// proxies on `429` is on. None when a proxy is blamed for the answer.
+fn proxy_to_leave(facts: &AttemptFacts, answer: &Answer) -> Option<usize> {
+    facts.proxy_idx.filter(|_| {
+        answer.blamed_proxy.is_none()
+            && facts.inner.switch_proxy_on_429
+            && answer.status == StatusCode::TOO_MANY_REQUESTS
+    })
 }
 
 /// The proxy a transport failure is blamed on, if any.
@@ -235,5 +262,106 @@ fn record_outcome(facts: &AttemptFacts, answer: &Answer) {
         // forwarded the request: it works, whatever an older failure said.
         (None, Some(idx)) => proxies.mark_good_index(idx),
         _ => {}
+    }
+}
+
+/// Reads the proxy health the delay after `answer` depends on.
+fn route(facts: &AttemptFacts, answer: &Answer, limited: &[usize]) -> Route {
+    let inner = facts.inner;
+
+    if let Some(idx) = answer.blamed_proxy {
+        return Route::Blamed(spare_proxy(inner, idx, limited));
+    }
+
+    let Some(idx) = proxy_to_leave(facts, answer) else {
+        return Route::Stay;
+    };
+
+    Route::Leave {
+        idx,
+        spare: Spare::from(inner.proxies.any_healthy_outside(limited)),
+    }
+}
+
+/// Delay before retrying a retryable answer, or `None` when the
+/// server's `Retry-After` asks for more than `max_retry_after` and the
+/// response goes back to the caller instead.
+fn status_delay(facts: &AttemptFacts, answer: &Answer, route: Route) -> Option<Duration> {
+    match route {
+        Route::Blamed(spare) => Some(switch_delay(facts, spare)),
+        Route::Leave {
+            idx: _idx,
+            spare: Spare::Ready,
+        } => {
+            trace_log!(
+                "proxy {} answered 429: switching to another proxy without waiting",
+                facts.inner.proxies.redacted(_idx)
+            );
+
+            Some(Duration::ZERO)
+        }
+        Route::Leave { .. } | Route::Stay => server_delay(facts, answer),
+    }
+}
+
+/// Delay a `Retry-After` header asks for, or the usual backoff without one;
+/// `None` when the header asks for more than `max_retry_after`.
+fn server_delay(facts: &AttemptFacts, answer: &Answer) -> Option<Duration> {
+    let asked = retry_after(answer.headers);
+
+    match asked {
+        Some(asked) if asked > facts.inner.max_retry_after => {
+            trace_log!(
+                "server asked to wait {asked:?}, above max_retry_after: returning {}",
+                answer.status
+            );
+
+            None
+        }
+        _ => Some(response_delay(asked, facts.backoff())),
+    }
+}
+
+/// Tells the `on_retry` hook, if any, about the retry that is about to
+/// happen.
+fn notify_retry(attempt: AttemptFacts, reason: RetryReason, delay: Duration) {
+    let inner = attempt.inner;
+
+    if let Some(hook) = &inner.on_retry {
+        hook(&RetryEvent {
+            attempt: attempt.number,
+            reason,
+            proxy: attempt.proxy_idx.map(|idx| inner.proxies.redacted(idx)),
+            host: attempt.host,
+            delay,
+        });
+    }
+}
+
+/// Whether a proxy other than `idx`, and outside `limited` (the proxies
+/// this call already saw answer 429), is out of cooldown right now.
+/// Excluding `idx` itself matters at a zero cooldown, where it would
+/// otherwise count as its own healthy alternative.
+fn spare_proxy(inner: &Inner, idx: usize, limited: &[usize]) -> Spare {
+    if limited.is_empty() {
+        return Spare::from(inner.proxies.any_healthy_except(idx));
+    }
+
+    let mut avoid = limited.to_vec();
+
+    avoid.push(idx);
+
+    Spare::from(inner.proxies.any_healthy_outside(&avoid))
+}
+
+/// Delay before the next attempt after blaming a proxy for this one. Zero
+/// when a `spare` proxy is ready, since the next attempt then lands on
+/// different hardware and there is nothing to wait for. The usual backoff
+/// otherwise, so a lone dead proxy is not hammered back to back and a
+/// limited one is not asked again at once.
+fn switch_delay(facts: &AttemptFacts, spare: Spare) -> Duration {
+    match spare {
+        Spare::Ready => Duration::ZERO,
+        Spare::Missing => facts.backoff(),
     }
 }
