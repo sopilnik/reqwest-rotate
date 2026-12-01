@@ -313,7 +313,6 @@ async fn pause(delay: Duration, response: Option<Response>) {
 
 /// Drains `response` and sleeps out whatever is left of `delay`.
 async fn drain_within(response: Response, delay: Duration) {
-    // `delay` is at most `MAX_DURATION`, so this cannot overflow.
     #[expect(
         clippy::arithmetic_side_effects,
         reason = "baseline: delay is capped at MAX_DURATION, so adding it to the current instant stays far inside the range of Instant"

@@ -186,10 +186,6 @@ impl ProxyList {
     /// Same as [`pick`](Self::pick) but returns the index into
     /// [`as_slice`](Self::as_slice), so the client can map it straight to a
     /// pre-built `reqwest::Client` without hashing or cloning the URL.
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "baseline: in the cursor update after the fallback, idx is below len, so idx + 1 cannot overflow, and len is not zero when a proxy was picked"
-    )]
     pub(crate) fn pick_index(&self) -> Option<usize> {
         let len = self.proxies.len();
         if len == 0 {
@@ -237,7 +233,15 @@ impl ProxyList {
 
         // Everything is cooling down: take the one that recovers first.
         let (idx, _) = soonest.expect("len > 0 and every proxy is cooling down");
-        state.next_index = (idx + 1) % len;
+
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "baseline: in the cursor update after the fallback, idx is below len, so idx + 1 cannot overflow, and len is not zero when a proxy was picked"
+        )]
+        {
+            state.next_index = (idx + 1) % len;
+        }
+
         Some(idx)
     }
 
