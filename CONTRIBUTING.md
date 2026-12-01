@@ -34,6 +34,8 @@ cargo deny check
 
 Everything except the last line comes with rustup. For that one: `cargo install cargo-deny --locked`.
 
+If you touch `fuzz/Cargo.toml` or `fuzz/Cargo.lock`, or before you run the fuzz targets, also run `cargo deny --locked --manifest-path fuzz/Cargo.toml check advisories`; the fuzz crate gets the advisories check only ([decision 0009](https://github.com/sopilnik/reqwest-rotate/blob/main/docs/decisions/0009-fuzz-crate-checked-for-advisories-only.md)).
+
 Because of `--locked`, commit `Cargo.lock` if your change updates it.
 
 CI also runs `cargo check --all-features --locked` on Rust 1.85, the minimum supported version. Only the library is checked there, because the dev-dependencies need a newer compiler. If your change needs a newer Rust version, say so in the pull request.
