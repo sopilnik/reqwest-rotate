@@ -434,6 +434,10 @@ async fn switch_proxy_on_429_does_not_go_back_to_a_limited_proxy() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "baseline: events[0] and events[1] are read after the length is asserted to be 2"
+)]
 async fn switch_proxy_on_429_falls_back_once_every_proxy_is_limited() {
     const LIMITED: &[u8] =
         b"HTTP/1.1 429 Too Many Requests\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
@@ -465,6 +469,10 @@ async fn switch_proxy_on_429_falls_back_once_every_proxy_is_limited() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "baseline: events[1] is the second of the two retries this client makes; a missing event panics and fails the test, which is the failure it should report"
+)]
 async fn switch_proxy_on_429_does_not_return_to_a_limited_proxy_after_a_407() {
     let (limited, limited_seen) = raw_server(
         0,

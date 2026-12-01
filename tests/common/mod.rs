@@ -120,6 +120,10 @@ pub(crate) async fn raw_server(
                 break;
             };
 
+            #[expect(
+                clippy::arithmetic_side_effects,
+                reason = "baseline: the count is the number of connections one test opens, far below usize::MAX"
+            )]
             let seen = counter.fetch_add(1, Ordering::SeqCst) + 1;
             let mut buf = [0u8; READ_BUF_LEN];
 
@@ -158,9 +162,17 @@ async fn stream_503_body(
 
     let mut left = body_len;
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "baseline: chunk_len is at most left, so the subtraction cannot underflow"
+    )]
     while left > 0 {
         let chunk_len = left.min(BODY_CHUNK_LEN);
 
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "baseline: chunk_len is at most BODY_CHUNK_LEN, the length of BODY_CHUNK"
+        )]
         if socket.write_all(&BODY_CHUNK[..chunk_len]).await.is_err() {
             break;
         }
@@ -216,6 +228,10 @@ pub(crate) async fn keep_alive_503_server() -> (String, Arc<AtomicUsize>) {
         )
         .into_bytes();
 
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "baseline: a short status line plus a fixed small body length cannot overflow"
+        )]
         reply.resize(reply.len() + KEEP_ALIVE_503_BODY_LEN, b'b');
 
         reply.into()

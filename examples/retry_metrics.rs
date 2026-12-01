@@ -34,13 +34,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let counted = Arc::clone(&counts);
     let client = RotatingClient::builder()
         .retries(RETRIES)
-        .on_retry(move |event| {
-            *counted
-                .lock()
-                .expect(LOCK_EXPECT)
-                .entry(event.reason.as_str())
-                .or_insert(0) += 1;
-        })
+        .on_retry(
+            #[expect(
+                clippy::arithmetic_side_effects,
+                reason = "baseline: the hook adds one per retry, at most RETRIES per request"
+            )]
+            move |event| {
+                *counted
+                    .lock()
+                    .expect(LOCK_EXPECT)
+                    .entry(event.reason.as_str())
+                    .or_insert(0) += 1;
+            },
+        )
         .build()?;
 
     let result = client.get(&url).await;

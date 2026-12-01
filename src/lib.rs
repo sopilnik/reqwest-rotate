@@ -17,7 +17,7 @@ mod retry;
 pub(crate) const MAX_DURATION: std::time::Duration =
     std::time::Duration::from_secs(60 * 60 * 24 * 365);
 
-pub use client::{RequestBuilder, RotatingClient, RotatingClientBuilder};
+pub use client::{RotatingClient, RotatingClientBuilder, request::RequestBuilder};
 pub use error::Error;
 pub use proxy::ProxyList;
 pub use retry::{RetryEvent, RetryReason};
