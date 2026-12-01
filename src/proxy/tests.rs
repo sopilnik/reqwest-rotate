@@ -1,5 +1,6 @@
 //! Unit tests of the proxy list: rotation, cooldown, parsing and redaction.
 
+use super::url::PERCENT_ENCODE_HINT_SPECIAL;
 use super::*;
 
 fn list(proxies: &[&str]) -> ProxyList {

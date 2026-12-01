@@ -16,7 +16,8 @@ lib             ──► client, client::request, error, proxy, retry
 client          ──► client::attempt, client::request, error, proxy, rate_limit, retry, lib
 client::attempt ──► client, error, retry, lib
 client::request ──► client, error
-proxy           ──► error, lib
+proxy           ──► error, proxy::url, lib
+proxy::url      ──► error, proxy
 rate_limit      ──► lib
 error, retry: no edges out
 ```
@@ -35,7 +36,8 @@ defines.
   behaviour and a line in `CHANGELOG.md`.
 - A new rule for what is retried: a pure function in `src/retry.rs` that takes a status, a method or an error and
   answers yes or no; `client.rs` and its submodules only call it.
-- A new proxy scheme or a new check of the proxy list: `src/proxy.rs`, inside `canonical_proxy_url` or `check_scheme`.
+- A new proxy scheme or a new check of the proxy list: `src/proxy/url.rs`, inside `canonical_proxy_url` or
+  `check_scheme`.
 - A new public error case: a variant of `Error` in `src/error.rs`. The enum is `#[non_exhaustive]`.
 - A new reqwest feature the crate passes through: a feature in `Cargo.toml` that enables the same feature of `reqwest`,
   and a row in the README feature table.
