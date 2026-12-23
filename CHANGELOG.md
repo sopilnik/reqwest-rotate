@@ -6,6 +6,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-23
+
 ### Security
 
 - With proxies set, `configure(|builder| builder.no_proxy())` made every
@@ -270,7 +272,8 @@ Also in this release:
   `socks4a://`, `socks5://` and `socks5h://` proxies, and `tracing`
   emits debug-level events for retries and proxy rotation.
 
-[Unreleased]: https://github.com/sopilnik/reqwest-rotate/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/sopilnik/reqwest-rotate/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/sopilnik/reqwest-rotate/releases/tag/v0.2.2
 [0.2.1]: https://github.com/sopilnik/reqwest-rotate/releases/tag/v0.2.1
 [0.2.0]: https://github.com/sopilnik/reqwest-rotate/releases/tag/v0.2.0
 [0.1.1]: https://github.com/sopilnik/reqwest-rotate/releases/tag/v0.1.1
