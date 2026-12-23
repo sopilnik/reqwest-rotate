@@ -15,6 +15,9 @@ use thiserror::Error;
 /// own message repeats it: walking the chain with a reporter such as
 /// `anyhow`'s `{:#}` prints the reason exactly once.
 ///
+/// [`Error::Http3ThroughProxy`] is returned, before anything is sent, for a
+/// request of version HTTP/3 on a client that has proxies.
+///
 /// Marked `#[non_exhaustive]`: new variants may be added in a minor release
 /// without that counting as a breaking change.
 ///
@@ -68,6 +71,18 @@ pub enum Error {
     /// or proxy configuration, usually.
     #[error("failed to build the underlying client")]
     Build(#[source] reqwest::Error),
+
+    /// A request of version HTTP/3 was refused because this client has
+    /// proxies. reqwest sends HTTP/3 over QUIC, on a path that never looks at
+    /// its proxy list, so the request would have gone straight to the origin;
+    /// going through a proxy would need CONNECT-UDP, which reqwest does not
+    /// do. Nothing was sent, no rate-limit slot was used and no proxy was
+    /// cooled. Send the request with HTTP/1.1 or HTTP/2, or build a client
+    /// without proxies for it.
+    #[error(
+        "HTTP/3 cannot go through a proxy; send the request with HTTP/1.1 or HTTP/2, or build the client without proxies"
+    )]
+    Http3ThroughProxy,
 }
 
 impl Error {

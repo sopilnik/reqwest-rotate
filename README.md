@@ -54,7 +54,9 @@ reqwest-rotate = { version = "0.2", default-features = false, features = ["nativ
 | `tracing` | off | debug-level events for retries and proxy rotation |
 
 `gzip`, `brotli`, `cookies` and other `reqwest` features are enabled on
-your own `reqwest` dependency.
+your own `reqwest` dependency. HTTP/3 (`reqwest`'s `http3` feature) does not
+work through a proxy: with proxies set, a request of version HTTP/3 is refused
+with `Error::Http3ThroughProxy` before anything is sent.
 
 ## Example
 
@@ -126,9 +128,13 @@ accepted. Wherever the crate shows a proxy it parsed, it shows only
 host when there are credentials. An `http://` or SOCKS proxy gets your credentials
 in the clear, so use `https://` if you do not trust the path to it.
 
-With proxies set, nothing goes out directly. If every proxy is cooling down, the one
-that comes back first takes the traffic, so one slow origin can pile everything onto
-it for up to `proxy_cooldown`. [`ProxyList`] (from `client.proxies()`) shows the
+With proxies set, nothing goes out directly, whatever `configure` does to the
+proxy list: each per-proxy client gets its proxy after your hook and has no other, so
+a `proxy(..)` or `no_proxy()` there has no effect. A request of version HTTP/3 is
+refused with `Error::Http3ThroughProxy`, because `reqwest` sends it over QUIC
+without looking at its proxies. If every proxy is cooling down, the one that comes
+back first takes the traffic, so one slow origin can pile everything onto it for up
+to `proxy_cooldown`. [`ProxyList`] (from `client.proxies()`) shows the
 cooldowns, and `mark_bad`/`mark_good` let your own health check steer it.
 
 Proxy credentials never reach `Debug` output, error messages, `tracing` events

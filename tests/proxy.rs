@@ -1,13 +1,14 @@
 mod common;
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(feature = "socks")]
 use common::socks_origin;
 use common::{OK_RESPONSE, keep_alive_ok_server, quick, raw_server, record_retries, slow_server};
 use reqwest::StatusCode;
-use reqwest_rotate::{Error, ProxyList, RetryReason, RotatingClient};
+use reqwest_rotate::{Error, ProxyList, RetryEvent, RetryReason, RotatingClient};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1398,4 +1399,127 @@ fn the_builder_debug_shows_the_form_the_error_shows() -> Result<(), Box<dyn std:
     }
 
     Ok(())
+}
+
+/// A pool, a slow rate limit and a retry hook, with an HTTP/3 request aimed at
+/// `origin`: what the refusal must leave untouched.
+struct Http3Rig {
+    client: RotatingClient,
+    proxy: String,
+    via_proxy: Arc<AtomicUsize>,
+    at_origin: Arc<AtomicUsize>,
+    origin: String,
+    events: Arc<Mutex<Vec<RetryEvent>>>,
+}
+
+async fn http3_rig() -> Http3Rig {
+    let (proxy, via_proxy) = raw_server(0, OK_RESPONSE).await;
+    let (origin, at_origin) = raw_server(0, OK_RESPONSE).await;
+    let (hook, events) = record_retries();
+
+    let client = quick()
+        .proxies([proxy.as_str()])
+        .rate_limit(Duration::from_secs(3600))
+        .on_retry(hook)
+        .build()
+        .unwrap();
+
+    Http3Rig {
+        client,
+        proxy,
+        via_proxy,
+        at_origin,
+        origin,
+        events,
+    }
+}
+
+/// Checks that nothing happened: no connection, no cooldown, no event, and
+/// the rate limiter's first slot for the host is still free.
+async fn assert_nothing_happened(rig: &Http3Rig) {
+    assert_eq!(rig.via_proxy.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.at_origin.load(Ordering::SeqCst), 0);
+    assert!(!rig.client.proxies().in_cooldown(&rig.proxy));
+    assert!(rig.events.lock().unwrap().is_empty());
+
+    let next = tokio::time::timeout(
+        Duration::from_secs(5),
+        rig.client.get(format!("{}/page", rig.origin)),
+    )
+    .await
+    .expect("the first slot of the host was used by the refused request")
+    .unwrap();
+
+    assert_eq!(next.status(), 200);
+}
+
+#[tokio::test]
+async fn an_http3_request_is_refused_through_the_request_builder() {
+    let rig = http3_rig().await;
+
+    let result = rig
+        .client
+        .request(reqwest::Method::GET, format!("{}/page", rig.origin))
+        .version(reqwest::Version::HTTP_3)
+        .send()
+        .await;
+
+    assert!(matches!(result, Err(Error::Http3ThroughProxy)));
+    assert_nothing_happened(&rig).await;
+}
+
+#[tokio::test]
+async fn an_http3_request_is_refused_through_send() {
+    let rig = http3_rig().await;
+
+    let foreign = reqwest::Client::new()
+        .get(format!("{}/page", rig.origin))
+        .version(reqwest::Version::HTTP_3);
+
+    let result = rig.client.send(foreign).await;
+
+    assert!(matches!(result, Err(Error::Http3ThroughProxy)));
+    assert_nothing_happened(&rig).await;
+}
+
+#[tokio::test]
+async fn an_http3_request_is_refused_through_execute() {
+    let rig = http3_rig().await;
+
+    let mut request = reqwest::Client::new()
+        .get(format!("{}/page", rig.origin))
+        .build()
+        .unwrap();
+    *request.version_mut() = reqwest::Version::HTTP_3;
+
+    let result = rig.client.execute(request).await;
+
+    assert!(matches!(result, Err(Error::Http3ThroughProxy)));
+    assert_nothing_happened(&rig).await;
+}
+
+#[test]
+fn the_http3_refusal_says_what_to_do() {
+    let message = Error::Http3ThroughProxy.to_string();
+
+    assert_eq!(
+        message,
+        "HTTP/3 cannot go through a proxy; send the request with HTTP/1.1 or HTTP/2, or build the client without proxies"
+    );
+}
+
+#[tokio::test]
+async fn an_http3_request_without_a_pool_is_not_refused_by_the_proxy_check() {
+    let (origin, _) = raw_server(0, OK_RESPONSE).await;
+    let client = quick().retries(0).build().unwrap();
+
+    let request = reqwest::Client::new()
+        .get(format!("{origin}/page"))
+        .version(reqwest::Version::HTTP_3)
+        .build()
+        .unwrap();
+
+    let result = client.execute(request).await;
+
+    assert!(!matches!(result, Err(Error::Http3ThroughProxy)));
 }

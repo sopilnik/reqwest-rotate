@@ -234,6 +234,11 @@ impl RotatingClient {
     /// the body cannot be replayed, but it can at least be sent.
     async fn send_with_retry(&self, request: Request) -> Result<Response, Error> {
         let inner = &*self.inner;
+
+        if request.version() == reqwest::Version::HTTP_3 && !inner.proxies.is_empty() {
+            return Err(Error::Http3ThroughProxy);
+        }
+
         let idempotent = is_idempotent(request.method());
         // The last attempt moves the request out; every earlier attempt only
         // borrows it to clone. The loop always returns once it has been taken,
@@ -636,7 +641,11 @@ impl RotatingClientBuilder {
     /// Applies your own settings to every underlying
     /// [`reqwest::ClientBuilder`] (one direct client plus one per proxy):
     /// default headers, redirect policy, TLS options, and so on. Runs after
-    /// this builder's own settings, so it wins.
+    /// this builder's own settings, so it wins, with one exception: with a
+    /// proxy pool, the proxy of each per-proxy client is set after the hook
+    /// and is the only one, so a `proxy(..)` or `no_proxy()` in the hook has
+    /// no effect there. Without a pool, the one direct client keeps what the
+    /// hook sets, `proxy(..)` included.
     ///
     /// That cuts both ways. `danger_accept_invalid_certs(true)` here applies
     /// through every proxy, which is exactly where a man in the middle would
@@ -740,6 +749,9 @@ impl RotatingClientBuilder {
             if let Some(user_agent) = &self.user_agent {
                 builder = builder.user_agent(user_agent.as_str());
             }
+
+            let mut rotation_proxy = None;
+
             match proxy_url {
                 Some(proxy_url) => {
                     // ProxyList::new already ran this same string through
@@ -756,8 +768,8 @@ impl RotatingClientBuilder {
                             source: Box::new(e.without_url()),
                         }
                     })?;
+                    rotation_proxy = Some(proxy);
                     builder = builder
-                        .proxy(proxy)
                         // Round-robin spreads one host's requests over every
                         // proxy, so each (proxy, host) pair is reused far less
                         // often than a plain client's connection would be.
@@ -776,6 +788,15 @@ impl RotatingClientBuilder {
             if let Some(configure) = &self.configure {
                 builder = configure(builder);
             }
+
+            if let Some(proxy) = rotation_proxy {
+                // After the hook, and alone: a `no_proxy()` there would
+                // otherwise empty the list and send every request straight
+                // to the origin, and a proxy it sets would replace the
+                // rotation proxy.
+                builder = builder.no_proxy().proxy(proxy);
+            }
+
             builder.build().map_err(Error::Build)
         };
 
