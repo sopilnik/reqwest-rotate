@@ -2,9 +2,10 @@
 
 mod common;
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use common::{quick, record_retries};
+use common::{OK_RESPONSE, keep_alive_ok_server, quick, raw_server, record_retries};
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest_rotate::{ProxyList, RotatingClient, RotatingClientBuilder};
 use wiremock::matchers::{header, method};
@@ -192,4 +193,115 @@ async fn user_agent_is_sent() {
 
     let response = client.get(server.uri()).await.unwrap();
     assert_eq!(response.status(), 200);
+}
+
+/// Sends `count` GET requests for `origin` through `client`, each of which
+/// must answer 200.
+async fn send_requests(client: &RotatingClient, origin: &str, count: usize) {
+    for _ in 0..count {
+        let response = client.get(format!("{origin}/page")).await.unwrap();
+
+        assert_eq!(response.status(), 200);
+    }
+}
+
+#[tokio::test]
+async fn a_hook_that_clears_the_proxies_does_not_bypass_the_pool() {
+    let (proxy, via_proxy) = raw_server(0, OK_RESPONSE).await;
+    let (origin, at_origin) = raw_server(0, OK_RESPONSE).await;
+
+    let client = quick()
+        .proxies([proxy.as_str()])
+        .configure(reqwest::ClientBuilder::no_proxy)
+        .build()
+        .unwrap();
+
+    send_requests(&client, &origin, 3).await;
+
+    assert_eq!(via_proxy.load(Ordering::SeqCst), 3);
+    assert_eq!(at_origin.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_hook_that_adds_a_proxy_does_not_take_requests_from_the_pool() {
+    let (proxy, via_proxy) = raw_server(0, OK_RESPONSE).await;
+    let (extra, via_extra) = raw_server(0, OK_RESPONSE).await;
+    let (origin, at_origin) = raw_server(0, OK_RESPONSE).await;
+
+    let client = quick()
+        .proxies([proxy.as_str()])
+        .configure(move |builder| builder.proxy(reqwest::Proxy::all(extra.as_str()).unwrap()))
+        .build()
+        .unwrap();
+
+    send_requests(&client, &origin, 3).await;
+
+    assert_eq!(via_proxy.load(Ordering::SeqCst), 3);
+    assert_eq!(via_extra.load(Ordering::SeqCst), 0);
+    assert_eq!(at_origin.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_hook_that_clears_the_proxies_and_adds_one_does_not_replace_the_pool() {
+    let (proxy, via_proxy) = raw_server(0, OK_RESPONSE).await;
+    let (extra, via_extra) = raw_server(0, OK_RESPONSE).await;
+    let (origin, at_origin) = raw_server(0, OK_RESPONSE).await;
+
+    let client = quick()
+        .proxies([proxy.as_str()])
+        .configure(move |builder| {
+            builder
+                .no_proxy()
+                .proxy(reqwest::Proxy::all(extra.as_str()).unwrap())
+        })
+        .build()
+        .unwrap();
+
+    send_requests(&client, &origin, 3).await;
+
+    assert_eq!(via_proxy.load(Ordering::SeqCst), 3);
+    assert_eq!(via_extra.load(Ordering::SeqCst), 0);
+    assert_eq!(at_origin.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn without_a_pool_a_hook_proxy_takes_the_requests() {
+    let (hook_proxy, via_hook_proxy) = raw_server(0, OK_RESPONSE).await;
+    let (origin, at_origin) = raw_server(0, OK_RESPONSE).await;
+
+    let client = quick()
+        .configure(move |builder| builder.proxy(reqwest::Proxy::all(hook_proxy.as_str()).unwrap()))
+        .build()
+        .unwrap();
+
+    send_requests(&client, &origin, 2).await;
+
+    assert_eq!(via_hook_proxy.load(Ordering::SeqCst), 2);
+    assert_eq!(at_origin.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_hook_pool_setting_still_wins_on_the_proxy_clients() {
+    let (proxy, connections) = keep_alive_ok_server().await;
+
+    let client = quick()
+        .proxies([proxy.as_str()])
+        .configure(|builder| builder.pool_max_idle_per_host(0))
+        .build()
+        .unwrap();
+
+    send_requests(&client, "http://example.invalid", 2).await;
+
+    assert_eq!(connections.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn the_proxy_clients_keep_idle_connections_without_a_hook() {
+    let (proxy, connections) = keep_alive_ok_server().await;
+
+    let client = quick().proxies([proxy.as_str()]).build().unwrap();
+
+    send_requests(&client, "http://example.invalid", 2).await;
+
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
 }

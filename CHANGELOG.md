@@ -6,6 +6,36 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-23
+
+### Security
+
+- With proxies set, `configure(|builder| builder.no_proxy())` made every
+  request go straight to the origin, with the client's own IP address, and
+  none through a proxy. The same happened to a hook that cleared the proxy
+  list and set no proxy of its own. A hook that cleared the list and set its
+  own proxy sent every request through that proxy instead of the pool. It
+  affected every release since 0.1.0. The proxy of each per-proxy client is
+  now set after the hook and is the only one there.
+- With reqwest's `http3` feature on, a request whose version was set to
+  HTTP/3 went out over QUIC straight to the origin, past the proxies. It is now
+  refused (see Added below).
+
+### Added
+
+- `Error::Http3ThroughProxy`: with proxies set, a request of version HTTP/3 is
+  refused before the rate limiter, before a proxy is picked and before
+  anything is sent. HTTP/3 through a proxy needs CONNECT-UDP, which reqwest
+  does not do. A client without proxies is not affected.
+
+### Changed
+
+- With a pool, a proxy set in `configure` is now ignored. Before, `no_proxy()`
+  followed by `proxy(..)` sent every request through that proxy instead of
+  the pool, and a `proxy(..)` alone never took a request. The hook still runs
+  after the builder's own settings, and every other setting it makes still
+  wins. Without a pool, the hook's proxies work as before.
+
 ## [0.2.1] - 2026-11-09
 
 ### Security
@@ -242,7 +272,8 @@ Also in this release:
   `socks4a://`, `socks5://` and `socks5h://` proxies, and `tracing`
   emits debug-level events for retries and proxy rotation.
 
-[Unreleased]: https://github.com/sopilnik/reqwest-rotate/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/sopilnik/reqwest-rotate/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/sopilnik/reqwest-rotate/releases/tag/v0.2.2
 [0.2.1]: https://github.com/sopilnik/reqwest-rotate/releases/tag/v0.2.1
 [0.2.0]: https://github.com/sopilnik/reqwest-rotate/releases/tag/v0.2.0
 [0.1.1]: https://github.com/sopilnik/reqwest-rotate/releases/tag/v0.1.1

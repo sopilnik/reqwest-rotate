@@ -79,7 +79,9 @@ impl RequestBuilder {
         self.map(|b| b.timeout(timeout))
     }
 
-    /// Sets the HTTP version. See [`reqwest::RequestBuilder::version`].
+    /// Sets the HTTP version. See [`reqwest::RequestBuilder::version`]. With
+    /// proxies set, `send` refuses `HTTP_3` with
+    /// [`Error::Http3ThroughProxy`](crate::Error::Http3ThroughProxy).
     pub fn version(self, version: reqwest::Version) -> Self {
         self.map(|b| b.version(version))
     }
